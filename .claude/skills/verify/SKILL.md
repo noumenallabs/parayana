@@ -29,4 +29,4 @@ Audio quality cannot be tested by script. For a change to chanting, voices or mi
 
 ## Baseline
 
-On `main`, 24 December 2026, on Linux without the models: US-02, US-03, US-07, the frontend type check and the build passed. US-08 failed because the tracked database stores voice file paths from one Windows computer. US-01, US-04, US-05 and US-06 were not run.
+24 December 2026, on Linux without the models: US-02 to US-08, the access check, the frontend type check and the build passed. US-01 was not run, because it needs an Apple Silicon Mac. US-05 and US-06 pass without the models because the studio makes tones in place of chanting, so they do not show that real voices work.
