@@ -17,6 +17,7 @@ git clone --depth 1 https://github.com/prathoshap/vagdhenu.git backend/vendor/va
 python backend/tests/verify_us02_db.py
 python backend/tests/verify_us03_parser.py
 python backend/tests/verify_us07_mixer.py
+python backend/tests/verify_access.py
 cd frontend && npm install && npm run typecheck && npm run build
 ```
 

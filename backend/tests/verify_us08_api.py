@@ -20,7 +20,7 @@ from config import PROJECTS_DIR
 def verify_us08() -> None:
     print("--- Verifying US-08: FastAPI Control Plane & Full Studio API Lifecycle ---")
 
-    client = TestClient(app)
+    client = TestClient(app, base_url="http://127.0.0.1:8000")
 
     # 1. GET /api/personas
     res_personas = client.get("/api/personas")

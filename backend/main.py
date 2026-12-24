@@ -20,11 +20,13 @@ from fastapi import (
     Response,
     status,
 )
-from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from sse_starlette.sse import EventSourceResponse
 
 from config import (
+    ALLOWED_HOSTS,
+    ALLOWED_ORIGINS,
     DB_PATH,
     PERSONAS_DIR,
     PROJECTS_DIR,
@@ -79,13 +81,18 @@ app = FastAPI(
     description="Multi-Pandit Sanskrit Chanting Engine & Neural Vocal Ensemble Studio",
 )
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+# The backend has no sign-in, so other websites open in the browser must not reach it.
+# The studio's page needs no CORS headers: it calls the API through its own proxy.
+@app.middleware("http")
+async def refuse_other_origins(request: Request, call_next: Any) -> Response:
+    origin = request.headers.get("origin")
+    if origin is not None and origin not in ALLOWED_ORIGINS:
+        return JSONResponse(status_code=403, content={"detail": "Origin not allowed"})
+    return await call_next(request)
+
+
+# Refuses other host names, which a website could point at this computer.
+app.add_middleware(TrustedHostMiddleware, allowed_hosts=ALLOWED_HOSTS)
 
 # Global event subscribers for SSE: project_id -> list of asyncio.Queue
 _SSE_SUBSCRIBERS: Dict[str, List[asyncio.Queue]] = {}
@@ -563,25 +570,32 @@ def api_blend_personas(req: PersonaBlendRequest) -> Any:
 
 # ── Audio Static File Server with HTTP Range Support ─────────────────────────
 
+_MEDIA_TYPES = {
+    ".wav": "audio/wav",
+    ".flac": "audio/flac",
+    ".mp4": "video/mp4",
+    ".srt": "text/plain; charset=utf-8",
+    ".lrc": "text/plain; charset=utf-8",
+    ".ass": "text/plain; charset=utf-8",
+    ".zip": "application/zip",
+}
+
+
 @app.get("/audio/{file_path:path}")
 async def serve_audio_file(file_path: str, request: Request) -> Response:
     """Streams audio files with HTTP Range header support for WaveSurfer.js."""
-    target_path = STORAGE_DIR / file_path
-    if not target_path.exists() or not target_path.is_file():
+    # Resolve links and ".." first, so nothing outside the storage folder can be served.
+    target_path = (STORAGE_DIR / file_path).resolve()
+    content_type = _MEDIA_TYPES.get(target_path.suffix)
+    if (
+        content_type is None
+        or not target_path.is_relative_to(STORAGE_DIR.resolve())
+        or not target_path.is_file()
+    ):
         raise HTTPException(status_code=404, detail="Audio file not found")
 
     file_size = target_path.stat().st_size
     range_header = request.headers.get("range")
-
-    content_type = "audio/wav"
-    if target_path.suffix == ".flac":
-        content_type = "audio/flac"
-    elif target_path.suffix == ".mp4":
-        content_type = "video/mp4"
-    elif target_path.suffix in (".srt", ".lrc", ".ass"):
-        content_type = "text/plain; charset=utf-8"
-    elif target_path.suffix == ".zip":
-        content_type = "application/zip"
 
     if range_header:
         byte_range = range_header.replace("bytes=", "").split("-")

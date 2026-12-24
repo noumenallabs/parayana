@@ -37,6 +37,7 @@ verify-backend:
 	$(PYTHON) backend/tests/verify_us06_vc_worker.py
 	$(PYTHON) backend/tests/verify_us07_mixer.py
 	$(PYTHON) backend/tests/verify_us08_api.py
+	$(PYTHON) backend/tests/verify_access.py
 
 verify-frontend:
 	@echo "--- Verifying Frontend Typecheck and Production Build (US-09 & US-10) ---"
