@@ -24,6 +24,11 @@ REPO_ROOT = BACKEND_DIR.parent
 STORAGE_DIR = BACKEND_DIR / "storage"
 DB_PATH = STORAGE_DIR / "studio.db"
 
+# ── Local Access ────────────────────────────────────────────────────────────
+# Browser pages that may call the API: the studio, and the API's own /docs page.
+ALLOWED_HOSTS = ["127.0.0.1", "localhost"]
+ALLOWED_ORIGINS = {f"http://{host}:{port}" for host in ALLOWED_HOSTS for port in (3000, 8000)}
+
 WEIGHTS_DIR = STORAGE_DIR / "weights"
 VAGDHENU_WEIGHTS_DIR = WEIGHTS_DIR / "vagdhenu"
 SEEDVC_WEIGHTS_DIR = WEIGHTS_DIR / "seedvc"
