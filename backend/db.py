@@ -11,10 +11,10 @@ import json
 import sqlite3
 import threading
 from contextlib import contextmanager
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Any, Dict, Generator, List, Optional
 
-from config import DB_PATH
+from config import DB_PATH, PERSONAS_DIR
 
 _DB_LOCK = threading.RLock()
 
@@ -229,6 +229,17 @@ def update_verse(project_id: str, verse_index: int, updates: Dict[str, Any], db_
 
 # ── Persona CRUD ─────────────────────────────────────────────────────────────
 
+def _persona_from_row(row: sqlite3.Row) -> Dict[str, Any]:
+    """Points voice files saved on another computer at this computer's personas folder."""
+    persona = dict(row)
+    for column in ("ref_wav_path", "cached_tensors_path"):
+        # PureWindowsPath splits on both "\\" and "/", so it reads paths from any system.
+        local_path = PERSONAS_DIR / PureWindowsPath(persona[column]).name
+        if not Path(persona[column]).exists() and local_path.exists():
+            persona[column] = str(local_path)
+    return persona
+
+
 def create_persona(persona_data: Dict[str, Any], db_path: Path = DB_PATH) -> Dict[str, Any]:
     with get_db(db_path) as conn:
         with _DB_LOCK:
@@ -243,13 +254,13 @@ def get_persona(persona_id: str, db_path: Path = DB_PATH) -> Optional[Dict[str, 
     with get_db(db_path) as conn:
         cursor = conn.execute("SELECT * FROM pandit_personas WHERE id = ?", (persona_id,))
         row = cursor.fetchone()
-        return dict(row) if row else None
+        return _persona_from_row(row) if row else None
 
 
 def list_personas(db_path: Path = DB_PATH) -> List[Dict[str, Any]]:
     with get_db(db_path) as conn:
         cursor = conn.execute("SELECT * FROM pandit_personas ORDER BY created_at ASC")
-        return [dict(row) for row in cursor.fetchall()]
+        return [_persona_from_row(row) for row in cursor.fetchall()]
 
 
 def delete_persona(persona_id: str, db_path: Path = DB_PATH) -> bool:

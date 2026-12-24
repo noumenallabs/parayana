@@ -77,6 +77,17 @@ export interface MasterExportResponse {
 
 const API_BASE = "";
 
+/** Reads the backend's message out of an error response. */
+async function errorMessage(res: Response): Promise<string> {
+  const body = await res.text();
+  try {
+    const { detail } = JSON.parse(body);
+    return typeof detail === "string" ? detail : body;
+  } catch {
+    return body;
+  }
+}
+
 export async function createProject(payload: {
   title: string;
   raw_input_text: string;
@@ -93,19 +104,19 @@ export async function createProject(payload: {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
   });
-  if (!res.ok) throw new Error(await res.text());
+  if (!res.ok) throw new Error(await errorMessage(res));
   return res.json();
 }
 
 export async function getProject(id: string): Promise<Project> {
   const res = await fetch(`${API_BASE}/api/projects/${id}`);
-  if (!res.ok) throw new Error(await res.text());
+  if (!res.ok) throw new Error(await errorMessage(res));
   return res.json();
 }
 
 export async function listProjects(): Promise<any[]> {
   const res = await fetch(`${API_BASE}/api/projects`);
-  if (!res.ok) throw new Error(await res.text());
+  if (!res.ok) throw new Error(await errorMessage(res));
   return res.json();
 }
 
@@ -124,19 +135,19 @@ export async function updateVerse(
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(updates),
   });
-  if (!res.ok) throw new Error(await res.text());
+  if (!res.ok) throw new Error(await errorMessage(res));
   return res.json();
 }
 
 export async function renderProject(projectId: string): Promise<{ status: string }> {
   const res = await fetch(`${API_BASE}/api/projects/${projectId}/render`, { method: "POST" });
-  if (!res.ok) throw new Error(await res.text());
+  if (!res.ok) throw new Error(await errorMessage(res));
   return res.json();
 }
 
 export async function pauseProject(projectId: string): Promise<{ status: string }> {
   const res = await fetch(`${API_BASE}/api/projects/${projectId}/pause`, { method: "POST" });
-  if (!res.ok) throw new Error(await res.text());
+  if (!res.ok) throw new Error(await errorMessage(res));
   return res.json();
 }
 
@@ -146,7 +157,7 @@ export async function rerollVerse(projectId: string, verseIndex: number): Promis
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ seed_offset: 101 }),
   });
-  if (!res.ok) throw new Error(await res.text());
+  if (!res.ok) throw new Error(await errorMessage(res));
   return res.json();
 }
 
@@ -163,7 +174,7 @@ export async function masterProject(
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(options || {}),
   });
-  if (!res.ok) throw new Error(await res.text());
+  if (!res.ok) throw new Error(await errorMessage(res));
   return res.json();
 }
 
@@ -176,13 +187,13 @@ export async function exportVideo(
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(options || { font_size: 38 }),
   });
-  if (!res.ok) throw new Error(await res.text());
+  if (!res.ok) throw new Error(await errorMessage(res));
   return res.json();
 }
 
 export async function listPersonas(): Promise<Persona[]> {
   const res = await fetch(`${API_BASE}/api/personas`);
-  if (!res.ok) throw new Error(await res.text());
+  if (!res.ok) throw new Error(await errorMessage(res));
   return res.json();
 }
 
@@ -202,7 +213,7 @@ export async function forgePersona(data: {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(data),
   });
-  if (!res.ok) throw new Error(await res.text());
+  if (!res.ok) throw new Error(await errorMessage(res));
   return res.json();
 }
 
@@ -220,7 +231,7 @@ export async function blendPersonas(data: {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(data),
   });
-  if (!res.ok) throw new Error(await res.text());
+  if (!res.ok) throw new Error(await errorMessage(res));
   return res.json();
 }
 

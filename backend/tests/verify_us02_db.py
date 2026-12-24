@@ -172,6 +172,22 @@ def verify_us02() -> None:
     assert len(orphaned_verses) == 0, f"Expected 0 orphaned verses, found {len(orphaned_verses)}"
     print("Foreign-key cascade deletion verified.")
 
+    # 5. Voice files saved on another computer load from this computer's personas folder
+    voice = create_persona(
+        {
+            "id": "voice_from_windows",
+            "name": "Voice from Windows",
+            "role_tag": "Test",
+            "creation_mode": "PARLER_FORGED",
+            "ref_wav_path": "C:\\studio\\personas\\pandit_1_mukhya_ref.wav",
+            "cached_tensors_path": "C:\\studio\\personas\\pandit_1_mukhya_tensors.pt",
+        },
+        db_path=test_db_path,
+    )
+    for column in ("ref_wav_path", "cached_tensors_path"):
+        assert Path(voice[column]).exists(), f"Voice file not found on this computer: {voice[column]}"
+    print("Voice files saved on another computer verified.")
+
     # Cleanup test db
     try:
         test_db_path.unlink(missing_ok=True)

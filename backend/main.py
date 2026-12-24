@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
 import shutil
 import uuid
@@ -46,7 +47,7 @@ from db import (
     update_project,
     update_verse,
 )
-from engine.chant_worker import ChantWorker
+from engine.chant_worker import ChantModelError, ChantWorker, require_chant_model
 from engine.mixer import assemble_project_master, mix_single_verse
 from engine.stotra_parser import parse_stotra_or_sahasranama
 from engine.vc_worker import VCWorker
@@ -72,6 +73,8 @@ from schemas import (
     VideoExportRequest,
 )
 
+logger = logging.getLogger(__name__)
+
 # Initialize database schema at startup
 init_db(DB_PATH)
 
@@ -80,6 +83,11 @@ app = FastAPI(
     version="2.1.0",
     description="Multi-Pandit Sanskrit Chanting Engine & Neural Vocal Ensemble Studio",
 )
+
+@app.exception_handler(ChantModelError)
+async def chant_model_error(request: Request, exc: ChantModelError) -> JSONResponse:
+    return JSONResponse(status_code=503, content={"detail": str(exc)})
+
 
 # The backend has no sign-in, so other websites open in the browser must not reach it.
 # The studio's page needs no CORS headers: it calls the API through its own proxy.
@@ -304,13 +312,27 @@ def _execute_project_render(project_id: str) -> None:
         broadcast_event(project_id, {"type": "project_render_finished", "project_id": project_id})
 
 
+def _run_project_render(project_id: str) -> None:
+    """Renders a project in the background and tells the studio if it fails."""
+    try:
+        _execute_project_render(project_id)
+    except Exception as e:
+        logger.exception("Render of project %s failed", project_id)
+        update_project(project_id, {"status": ProjectStatus.FAILED.value}, db_path=DB_PATH)
+        broadcast_event(
+            project_id,
+            {"type": "project_failed", "project_id": project_id, "message": str(e)},
+        )
+
+
 @app.post("/api/projects/{project_id}/render")
 def api_render_project(project_id: str, background_tasks: BackgroundTasks) -> Any:
     proj = get_project(project_id, db_path=DB_PATH)
     if not proj:
         raise HTTPException(status_code=404, detail="Project not found")
 
-    background_tasks.add_task(_execute_project_render, project_id)
+    require_chant_model()
+    background_tasks.add_task(_run_project_render, project_id)
     return {"status": "started", "project_id": project_id}
 
 
@@ -326,6 +348,7 @@ def api_reroll_verse(project_id: str, verse_index: int, req: RerollVerseRequest)
     verse = get_verse(project_id, verse_index, db_path=DB_PATH)
     if not verse:
         raise HTTPException(status_code=404, detail="Verse not found")
+    require_chant_model()
 
     new_seed = verse["base_seed"] + (req.seed_offset or 101)
     update_verse(project_id, verse_index, {"base_seed": new_seed}, db_path=DB_PATH)

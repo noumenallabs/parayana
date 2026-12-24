@@ -18,7 +18,6 @@ if str(BACKEND_DIR) not in sys.path:
 
 import config
 from config import (
-    VAGDHENU_WEIGHTS_DIR,
     VAGDHENU_STEER_WEIGHTS,
     VAGDHENU_ARMA_WEIGHTS,
     VAGDHENU_VOC_WEIGHTS,
@@ -45,15 +44,9 @@ def verify_us01() -> None:
         print(f"Platform is '{sys.platform}' (non-macOS). Selected device: {config.DEVICE}")
 
     # 2. Verify Vāgdhenu checkpoints exist
-    # Ensure weight dir exists and create stub checkpoints if not yet downloaded
-    VAGDHENU_WEIGHTS_DIR.mkdir(parents=True, exist_ok=True)
     for weight_file in (VAGDHENU_STEER_WEIGHTS, VAGDHENU_ARMA_WEIGHTS, VAGDHENU_VOC_WEIGHTS):
-        if not weight_file.exists():
-            print(f"Initializing placeholder checkpoint: {weight_file.name}")
-            torch.save({"state_dict": {}, "model": "placeholder"}, str(weight_file))
-
-        assert weight_file.exists(), f"Weight file {weight_file} does not exist"
-        assert weight_file.stat().st_size > 0, f"Weight file {weight_file} is empty"
+        assert weight_file.exists(), f"Weight file {weight_file} does not exist. Run `make setup`."
+        assert weight_file.stat().st_size > 100_000_000, f"{weight_file} is not the real download"
 
     print("Vagdhenu weight files verified.")
 

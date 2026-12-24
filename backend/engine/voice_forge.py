@@ -121,6 +121,32 @@ def generate_parler_reference(
     return out_path
 
 
+def shift_formants(y: np.ndarray, sr: int, semitones: float) -> np.ndarray:
+    """Moves the vocal-tract resonances by `semitones` and leaves the pitch unchanged."""
+    if abs(semitones) <= 0.05:
+        return y
+    n_fft = 2048
+    spec = librosa.stft(y.astype(np.float32), n_fft=n_fft)
+    log_mag = np.log(np.abs(spec) + 1e-6)
+
+    # The low part of the cepstrum is the spectral envelope, without the voice's harmonics.
+    cepstrum = np.fft.irfft(log_mag, axis=0)
+    keep = int(0.002 * sr)
+    cepstrum[keep:-keep] = 0.0
+    envelope = np.fft.rfft(cepstrum, axis=0).real
+
+    bins = np.arange(envelope.shape[0])
+    source = np.clip(bins / 2.0 ** (semitones / 12.0), 0, bins[-1])
+    low = np.floor(source).astype(int)
+    high = np.minimum(low + 1, bins[-1])
+    frac = (source - low)[:, None]
+    moved = envelope[low] * (1 - frac) + envelope[high] * frac
+
+    # Limit the change to 18 dB so near-silent bands are not turned into noise.
+    gain = np.exp(np.clip(moved - envelope, -2.07, 2.07))
+    return librosa.istft(spec * gain, n_fft=n_fft, length=len(y))
+
+
 def sculpt_vocal_tract(
     in_wav: str | Path,
     out_wav: str | Path,
@@ -138,23 +164,8 @@ def sculpt_vocal_tract(
     if y.ndim > 1:
         y = np.mean(y, axis=1)
 
-    # 1. Formant Shift via pyrubberband or librosa
-    if abs(formant_shift_st) > 0.05:
-        shifted = False
-        try:
-            import pyrubberband as pyrb
-            # rbargs: R3 engine with formant preservation
-            y = pyrb.pitch_shift(y, sr, n_steps=formant_shift_st, rbargs=["-3", "-F"])
-            shifted = True
-        except Exception:
-            shifted = False
-
-        if not shifted:
-            # Fallback to librosa phase-vocoder pitch shift
-            try:
-                y = librosa.effects.pitch_shift(y, sr=sr, n_steps=formant_shift_st)
-            except Exception:
-                pass
+    # 1. Formant shift. The pitch stays put, so every voice chants the same notes.
+    y = shift_formants(y, sr, formant_shift_st)
 
     # 2. 3-Band EQ in Pedalboard
     if _HAS_PEDALBOARD:

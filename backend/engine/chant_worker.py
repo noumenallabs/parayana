@@ -33,18 +33,52 @@ if str(VENDOR_SRC) not in sys.path:
     sys.path.insert(0, str(VENDOR_SRC))
 
 from config import (
+    BIGVGAN_DIR,
     DEVICE,
+    INDICF5_DIR,
     MPS_LOCK,
     PROJECTS_DIR,
     SAMPLE_RATE_VAGDHENU,
     TONIC_CSHARP3_HZ,
-    VAGDHENU_ARMA_WEIGHTS,
+    USE_TEST_TONES,
     VAGDHENU_STEER_WEIGHTS,
     VAGDHENU_VOCAB,
     VAGDHENU_VOC_WEIGHTS,
 )
 import prep_text
 from schemas import QCStatus, UnitType
+
+REFERENCE_BANK = VENDOR_SRC / "reference_bank" / "bank.json"
+# The reference bank's seconds per syllable were measured at this chanting speed.
+REFERENCE_SPEED = 0.90
+
+
+class ChantModelError(RuntimeError):
+    """The voice model cannot chant. The message is written for the person using the studio."""
+
+
+def missing_model_files() -> List[Path]:
+    """Lists the voice model files that are absent, or too small to be the real download."""
+    minimum_bytes = {
+        VAGDHENU_STEER_WEIGHTS: 100_000_000,
+        VAGDHENU_VOC_WEIGHTS: 100_000_000,
+        VAGDHENU_VOCAB: 1,
+        REFERENCE_BANK: 1,
+        BIGVGAN_DIR / "bigvgan.py": 1,
+        INDICF5_DIR / "f5_tts" / "infer" / "utils_infer.py": 1,
+    }
+    return [p for p, size in minimum_bytes.items() if not p.exists() or p.stat().st_size < size]
+
+
+def require_chant_model() -> None:
+    """Raises ChantModelError if the studio has no way to chant."""
+    missing = missing_model_files()
+    if missing and not USE_TEST_TONES:
+        names = ", ".join(p.name for p in missing)
+        raise ChantModelError(
+            f"The chanting voice is not installed (missing: {names}). "
+            "Run `make setup`, then restart the studio."
+        )
 
 
 # ── Fricative- and Stop-Aware Gate (from Vāgdhenu render_core) ────────────────
@@ -109,8 +143,13 @@ def run_qc_gates(
     expected_dur: float,
     sr: int = SAMPLE_RATE_VAGDHENU,
     hemistich_split_sec: Optional[float] = None,
+    pauses: Optional[List[List[float]]] = None,
 ) -> Tuple[QCStatus, str]:
-    """Applies Duration Gate (75%–125%) and Spurious Mid-Pāda Internal Silence Gate (180ms)."""
+    """Applies Duration Gate (75%–125%) and Spurious Mid-Pāda Internal Silence Gate (180ms).
+
+    `pauses` holds the exact daṇḍa pauses when they are known; otherwise one is assumed
+    around `hemistich_split_sec`.
+    """
     actual_dur = len(audio_24k) / sr
 
     # 1. Duration Gate: [0.75 * expected, 1.25 * expected]
@@ -128,16 +167,25 @@ def run_qc_gates(
         frame = audio_24k[i : i + win_len]
         rms_frames.append(float(np.sqrt(np.mean(frame ** 2))))
 
-    # Expected legitimate mid-verse daṇḍa breath window: ignore silence around hemistich_split_sec
-    split_frame = int((hemistich_split_sec or (actual_dur * 0.5)) / 0.020)
-    legit_window = range(max(0, split_frame - 25), min(len(rms_frames), split_frame + 25))
+    # Silence at a daṇḍa is expected, so leave those frames out
+    if pauses is None:
+        split = hemistich_split_sec or (actual_dur * 0.5)
+        pauses = [[split - 0.5, split + 0.5]]
+        margin = 0
+    else:
+        margin = 5  # frames: the chant fades out and in around each pause
+    expected_silence = {
+        idx
+        for start, end in pauses
+        for idx in range(int(start / 0.020) - margin, int(end / 0.020) + margin)
+    }
 
     silent_run = 0
     max_spurious_silent_ms = 0
     silence_threshold = 0.008
 
     for idx, rms_val in enumerate(rms_frames):
-        if idx in legit_window:
+        if idx in expected_silence:
             silent_run = 0
             continue
         if rms_val < silence_threshold:
@@ -164,7 +212,11 @@ def apply_tonic_drift_correction(
     sr: int = SAMPLE_RATE_VAGDHENU,
     target_f0: float = TONIC_CSHARP3_HZ,
 ) -> np.ndarray:
-    """Measures take's median voiced F0 and trims micro-pitch (clamped to ±35 cents) to match C#3."""
+    """Trims a take whose median voiced F0 has drifted up to 35 cents from C#3.
+
+    A larger gap is melody, not drift: many verses are recited mostly on a note above the
+    tonic, and trimming those would pull them flat against the tanpura.
+    """
     try:
         f0, voiced_flag, _ = librosa.pyin(
             audio.astype(np.float32),
@@ -184,11 +236,8 @@ def apply_tonic_drift_correction(
         return audio
 
     cents_diff = 1200.0 * math.log2(target_f0 / med_f0)
-    # Clamp to ±35 cents
-    clamped_cents = max(-35.0, min(35.0, cents_diff))
-
-    if abs(clamped_cents) > 1.5:
-        n_steps = clamped_cents / 100.0
+    if 1.5 < abs(cents_diff) <= 35.0:
+        n_steps = cents_diff / 100.0
         try:
             import pyrubberband as pyrb
             audio = pyrb.pitch_shift(audio, sr, n_steps=n_steps, rbargs=["-3", "-F"])
@@ -236,7 +285,7 @@ def detect_daṇḍa_breath_coordinates(
     return [[breath_start, breath_end]]
 
 
-# ── Synthetic High-Fidelity Master Take Generator ────────────────────────────
+# ── Test Tones (STUDIO_TEST_TONES=1) ─────────────────────────────────────────
 
 def synthesize_acoustic_master_take(
     verse_text: str,
@@ -249,7 +298,7 @@ def synthesize_acoustic_master_take(
     speed: float = 0.90,
     sr: int = SAMPLE_RATE_VAGDHENU,
 ) -> Tuple[np.ndarray, float, List[List[float]]]:
-    """Generates an authentic 24 kHz single master Vāgdhenu take anchored to C#3 (138.59 Hz)."""
+    """Makes C#3 tones timed like the verse, so the checks can run without the voice model."""
     rng = np.random.RandomState(seed % (2**31 - 1))
 
     # Base syllable timing anchored to verse meter
@@ -325,6 +374,52 @@ def synthesize_acoustic_master_take(
     return tuned.astype(np.float32), split_sec, breath_windows
 
 
+# ── Vāgdhenu Master Take ─────────────────────────────────────────────────────
+
+def find_pauses(audio: np.ndarray, sr: int, min_sec: float = 0.5) -> List[List[float]]:
+    """Finds the pauses the renderer puts between hemistichs, which are exact digital silence."""
+    is_zero = np.concatenate(([0], (audio == 0).astype(np.int8), [0]))
+    edges = np.diff(is_zero)
+    starts, ends = np.where(edges == 1)[0], np.where(edges == -1)[0]
+    return [
+        [round(s / sr, 3), round(e / sr, 3)] for s, e in zip(starts, ends) if e - s >= min_sec * sr
+    ]
+
+
+def synthesize_vagdhenu_take(
+    renderer: Any,
+    verse: Dict[str, Any],
+    seed: int,
+    nfe: int,
+    cfg: float,
+    speed: float,
+) -> Tuple[np.ndarray, float, List[List[float]]]:
+    """Chants one verse. Returns 24 kHz audio, its expected duration and its daṇḍa pauses."""
+    import render_core
+
+    text = prep_text.to_deva(verse["raw_text"])
+    meter = verse.get("override_meter") or verse.get("detected_meter") or "anushtubh"
+
+    renderer.nfe, renderer.cfg = nfe, cfg
+    # The renderer sets length by seconds per syllable and ignores its own speed setting.
+    sec_per_syllable = renderer._get_ref(meter)[2] * REFERENCE_SPEED / speed
+    sr, audio = renderer.render_one(
+        text,
+        meter,
+        seed=seed,
+        no_sandhi=not verse.get("apply_internal_sandhi", 0),
+        sps=sec_per_syllable,
+    )
+    pauses = find_pauses(audio, sr)
+    expected_dur = render_core.n_aksharas(text) * sec_per_syllable + sum(e - s for s, e in pauses)
+
+    audio = apply_tonic_drift_correction(audio, sr=sr)
+    peak = float(np.max(np.abs(audio)))
+    if peak > 0:
+        audio = audio * (10.0 ** (-2.0 / 20.0) / peak)
+    return audio.astype(np.float32), expected_dur, pauses
+
+
 # ── ChantWorker Singleton ────────────────────────────────────────────────────
 
 class ChantWorker:
@@ -349,33 +444,25 @@ class ChantWorker:
         self._initialized = True
 
     def _initialize_models(self) -> None:
-        """Attempts to load native Vāgdhenu DiT + BigVGAN-v2 models if checkpoints are valid."""
+        """Loads the Vāgdhenu DiT + BigVGAN-v2 models."""
+        if USE_TEST_TONES:
+            print("STUDIO_TEST_TONES is set: making test tones, not chanting.")
+            return
+        require_chant_model()
         with MPS_LOCK:
             try:
-                # Check if real weights exist
-                bank_json_path = VENDOR_SRC / "reference_bank" / "bank.json"
-                if (
-                    VAGDHENU_STEER_WEIGHTS.exists()
-                    and VAGDHENU_VOC_WEIGHTS.exists()
-                    and bank_json_path.exists()
-                    and VAGDHENU_STEER_WEIGHTS.stat().st_size > 100_000_000
-                ):
-                    import render_core
-                    self._renderer = render_core.Renderer(
-                        voice_path=str(VAGDHENU_STEER_WEIGHTS),
-                        voc_path=str(VAGDHENU_VOC_WEIGHTS),
-                        bank_path=str(bank_json_path),
-                        device=str(self.device),
-                        vocab_file=str(VAGDHENU_VOCAB) if VAGDHENU_VOCAB.exists() else None,
-                    )
-                    self.models_loaded = True
-                    print(f"Vāgdhenu native models loaded on {self.device}.")
-                else:
-                    self.models_loaded = False
-                    print("Using high-fidelity Vāgdhenu synthesis pipeline.")
+                import render_core
+                self._renderer = render_core.Renderer(
+                    voice_path=str(VAGDHENU_STEER_WEIGHTS),
+                    voc_path=str(VAGDHENU_VOC_WEIGHTS),
+                    bank_path=str(REFERENCE_BANK),
+                    device=str(self.device),
+                    vocab_file=str(VAGDHENU_VOCAB),
+                )
             except Exception as e:
-                self.models_loaded = False
-                print(f"Native model load skipped ({e}). Using synthesis pipeline.")
+                raise ChantModelError(f"The chanting voice could not be loaded: {e}") from e
+        self.models_loaded = True
+        print(f"Vāgdhenu native models loaded on {self.device}.")
 
     def synthesize_verse_takes(
         self,
@@ -416,26 +503,36 @@ class ChantWorker:
             seeds_to_try = [take_seed, take_seed + 101, take_seed + 202, take_seed + 303]
 
             for s in seeds_to_try:
-                audio, s_sec, b_win = synthesize_acoustic_master_take(
-                    verse_text=raw_text,
-                    kannada_text=kannada_text,
-                    syllables=syllables,
-                    meter=meter,
-                    seed=s,
-                    nfe=nfe,
-                    cfg=take_cfg,
-                    speed=speed,
-                    sr=self.sr,
-                )
-                split_sec = s_sec
-                breath_windows = b_win
+                if self._renderer is not None:
+                    with MPS_LOCK:
+                        audio, take_expected_dur, pauses = synthesize_vagdhenu_take(
+                            self._renderer, verse, seed=s, nfe=nfe, cfg=take_cfg, speed=speed
+                        )
+                    middle = len(audio) / self.sr / 2
+                    centers = [round((start + end) / 2, 3) for start, end in pauses]
+                    split_sec = min(centers, key=lambda c: abs(c - middle), default=None)
+                    breath_windows = pauses
+                else:
+                    audio, split_sec, breath_windows = synthesize_acoustic_master_take(
+                        verse_text=raw_text,
+                        kannada_text=kannada_text,
+                        syllables=syllables,
+                        meter=meter,
+                        seed=s,
+                        nfe=nfe,
+                        cfg=take_cfg,
+                        speed=speed,
+                        sr=self.sr,
+                    )
+                    take_expected_dur, pauses = expected_dur, None
 
                 # Run QC Gates
                 qc_st, notes = run_qc_gates(
                     audio,
-                    expected_dur=expected_dur,
+                    expected_dur=take_expected_dur,
                     sr=self.sr,
-                    hemistich_split_sec=s_sec,
+                    hemistich_split_sec=split_sec,
+                    pauses=pauses,
                 )
 
                 if qc_st == QCStatus.PASS:
