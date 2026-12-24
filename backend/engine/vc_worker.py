@@ -30,12 +30,11 @@ from config import (
     SAMPLE_RATE_SEEDVC,
     SAMPLE_RATE_VAGDHENU,
     SEEDVC_DIR,
-    TONIC_CSHARP3_HZ,
 )
 try:
-    from engine.voice_forge import sculpt_vocal_tract
+    from engine.voice_forge import sculpt_vocal_tract, shift_formants
 except ImportError:
-    from voice_forge import sculpt_vocal_tract
+    from voice_forge import sculpt_vocal_tract, shift_formants
 
 
 # ── Linkwitz-Riley 4th-Order Crossover & Sibilant Restoration (Flaw 6, F-03) ──
@@ -94,6 +93,20 @@ def split_and_crossfade_hemistichs(
         h2[:fade_len] *= np.sin(np.linspace(0, np.pi / 2, fade_len))
 
     return h1, h2
+
+
+# ── Human Micro-Timing (C-01) ────────────────────────────────────────────────
+
+def warp_timing(audio: np.ndarray, sr: int, seed: int, max_shift_sec: float = 0.015) -> np.ndarray:
+    """Lets one voice drift smoothly by up to ±15 ms, so an ensemble does not sound like one voice.
+
+    The drift is slow enough that it bends the pitch by less than 15 cents.
+    """
+    rng = np.random.RandomState(seed)
+    t = np.arange(len(audio)) / sr
+    drift_hz = rng.uniform(0.06, 0.09)
+    shift = max_shift_sec * np.sin(2 * np.pi * drift_hz * t + rng.uniform(0, 2 * np.pi))
+    return np.interp(t + shift, t, audio)
 
 
 # ── VCWorker Singleton ───────────────────────────────────────────────────────
@@ -276,8 +289,9 @@ class VCWorker:
                         cutoff_hz=7500.0,
                     )
 
-                # Lock fundamental pitch strictly to 138.5913 Hz (C#3)
-                y_converted = self._lock_unison_pitch(y_converted, TONIC_CSHARP3_HZ)
+                # The lead keeps the master timing; the others follow it closely
+                if not is_lead:
+                    y_converted = warp_timing(y_converted, self.sr, seed=verse_idx * 101 + idx)
 
                 # Write lossless 24-bit FLAC stem (C-03)
                 stem_filename = f"v{verse_idx:03d}_{p_id}.flac"
@@ -296,15 +310,14 @@ class VCWorker:
         presence_db: float,
         air_db: float,
     ) -> np.ndarray:
-        """Performs vocal-tract spectral transformation reflecting persona timbre."""
+        """Performs vocal-tract spectral transformation reflecting persona timbre.
+
+        The pitch is never changed, so every voice stays in unison with the master take.
+        """
         y = audio_segment.copy()
 
         # Apply persona formant shift
-        if abs(formant_shift_st) > 0.05:
-            try:
-                y = librosa.effects.pitch_shift(y, sr=self.sr, n_steps=formant_shift_st)
-            except Exception:
-                pass
+        y = shift_formants(y, self.sr, formant_shift_st)
 
         # Apply persona 3-band EQ
         try:
@@ -319,23 +332,3 @@ class VCWorker:
             pass
 
         return y
-
-    def _lock_unison_pitch(self, audio: np.ndarray, target_f0: float = TONIC_CSHARP3_HZ) -> np.ndarray:
-        """Enforces unison pitch lock to 138.59 Hz (C#3) within ±2.5 Hz."""
-        try:
-            f0_est, voiced, _ = librosa.pyin(
-                audio.astype(np.float32),
-                fmin=65.0,
-                fmax=350.0,
-                sr=self.sr,
-                frame_length=2048,
-            )
-            vf0 = f0_est[voiced & ~np.isnan(f0_est)]
-            if len(vf0) > 0:
-                med_f0 = float(np.median(vf0))
-                if abs(med_f0 - target_f0) > 1.0:
-                    semis = 12.0 * math.log2(target_f0 / med_f0)
-                    audio = librosa.effects.pitch_shift(audio, sr=self.sr, n_steps=semis)
-        except Exception:
-            pass
-        return audio

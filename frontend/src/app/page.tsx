@@ -62,6 +62,10 @@ export default function StudioHomePage() {
       } else if (event.type === "project_render_finished") {
         setIsRendering(false);
         setCurrentProject((prev) => (prev ? { ...prev, status: "COMPLETED" } : prev));
+      } else if (event.type === "project_failed") {
+        setIsRendering(false);
+        setCurrentProject((prev) => (prev ? { ...prev, status: "FAILED" } : prev));
+        alert(`Render failed: ${event.message}`);
       } else if (event.type === "project_paused") {
         setIsRendering(false);
         setCurrentProject((prev) => (prev ? { ...prev, status: "PAUSED" } : prev));

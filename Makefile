@@ -10,8 +10,9 @@ setup:
 	@echo "=== Setting up Vāgdhenu Goṣṭhī Studio ==="
 ifeq ($(OS),Windows_NT)
 	@echo "Detected Windows. Setting up Python venv..."
-	python -m venv backend/.venv || uv venv --python 3.10 backend/.venv
+	py -3.10 -m venv backend/.venv || uv venv --seed --python 3.10 backend/.venv
 	$(PYTHON) -m pip install -r backend/requirements.txt
+	$(PYTHON) backend/scripts/install_models.py
 	$(PYTHON) backend/scripts/generate_acoustics.py
 	$(PYTHON) backend/scripts/seed_default_pandits.py
 else

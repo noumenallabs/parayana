@@ -57,6 +57,10 @@ SEEDVC_DIT_WEIGHTS = SEEDVC_WEIGHTS_DIR / "DiT_seed_v2_uvit_whisper_base_f0_44k_
 SEEDVC_RMVPE_WEIGHTS = SEEDVC_WEIGHTS_DIR / "rmvpe.pt"
 SEEDVC_CAMPPLUS_WEIGHTS = SEEDVC_WEIGHTS_DIR / "campplus_cn_common.bin"
 
+# Lets the checks run without the voice model: short tones stand in for chanting.
+# Never set this for real use, because the tones contain no words.
+USE_TEST_TONES = os.environ.get("STUDIO_TEST_TONES") == "1"
+
 # ── Acoustic & Liturgical Invariants ────────────────────────────────────────
 TONIC_CSHARP3_HZ = 138.5913     # ādhāra-ṣaḍja (C#3)
 DOMINANT_GSHARP3_HZ = 207.6523  # pañcama (G#3)
