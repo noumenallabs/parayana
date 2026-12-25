@@ -74,7 +74,7 @@ export default function EnsembleMixerRack({
             }`}
           >
             <Zap className="w-3.5 h-3.5" />
-            <span>⚡ Fast Preview (DSP)</span>
+            <span>⚡ Fast Preview (one voice)</span>
           </button>
           <button
             type="button"
@@ -86,7 +86,7 @@ export default function EnsembleMixerRack({
             }`}
           >
             <Mic className="w-3.5 h-3.5" />
-            <span>🎙️ Studio Master (Seed-VC)</span>
+            <span>🎙️ Studio Master (five voices)</span>
           </button>
         </div>
       </div>

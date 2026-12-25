@@ -24,16 +24,15 @@ import soundfile as sf
 import torch
 
 from config import (
-    DEVICE,
-    MPS_LOCK,
-    PROJECTS_DIR,
     SAMPLE_RATE_SEEDVC,
     SAMPLE_RATE_VAGDHENU,
-    SEEDVC_DIR,
+    USE_TEST_TONES,
 )
 try:
+    from engine.seedvc import SeedVC, VoiceConversionError, is_real_voice
     from engine.voice_forge import sculpt_vocal_tract, shift_formants
 except ImportError:
+    from seedvc import SeedVC, VoiceConversionError, is_real_voice
     from voice_forge import sculpt_vocal_tract, shift_formants
 
 
@@ -125,22 +124,8 @@ class VCWorker:
     def __init__(self) -> None:
         if getattr(self, "_initialized", False):
             return
-        self.device = DEVICE
         self.sr = SAMPLE_RATE_SEEDVC
-        self.models_loaded = False
-        self._initialize_seedvc()
         self._initialized = True
-
-    def _initialize_seedvc(self) -> None:
-        """Attempts to load Seed-VC models under MPS_LOCK if checkpoints are present."""
-        with MPS_LOCK:
-            try:
-                # Placeholder for native Seed-VC inference modules when present
-                self.models_loaded = False
-                print("VCWorker initialized (Fast DSP & Neural Seed-VC Master available).")
-            except Exception as e:
-                self.models_loaded = False
-                print(f"Seed-VC native model initialization skipped ({e}).")
 
     def render_preview_dsp_stems(
         self,
@@ -252,52 +237,52 @@ class VCWorker:
 
         stem_paths: List[str] = []
 
-        with MPS_LOCK:
-            for idx, persona in enumerate(personas):
-                p_id = persona.get("id", f"pandit_{idx+1}")
-                is_lead = (idx == 0 or "mukhya" in p_id)
+        for idx, persona in enumerate(personas):
+            p_id = persona.get("id", f"pandit_{idx+1}")
+            is_lead = (idx == 0 or "mukhya" in p_id)
+            seed = verse_idx * 101 + idx
 
-                recipe = json.loads(persona.get("recipe_json") or "{}")
-                formant_shift_st = float(recipe.get("formant_shift_st", 0.0))
-                chest_db = float(recipe.get("chest_db", 0.0))
-                presence_db = float(recipe.get("presence_db", 0.0))
-                air_db = float(recipe.get("air_db", 0.0))
+            recipe = json.loads(persona.get("recipe_json") or "{}")
+            formant_shift_st = float(recipe.get("formant_shift_st", 0.0))
+            chest_db = float(recipe.get("chest_db", 0.0))
+            presence_db = float(recipe.get("presence_db", 0.0))
+            air_db = float(recipe.get("air_db", 0.0))
 
-                # Handle Long Verses (>13.5s) via mid-verse daṇḍa splitting (Flaw 7)
-                if split_needed and hemistich_split_sec:
-                    h1, h2 = split_and_crossfade_hemistichs(y_master, hemistich_split_sec, sr=self.sr)
-                    # Convert each hemistich independently
-                    conv_h1 = self._convert_voice_segment(h1, persona, formant_shift_st, chest_db, presence_db, air_db)
-                    conv_h2 = self._convert_voice_segment(h2, persona, formant_shift_st, chest_db, presence_db, air_db)
-                    y_converted = np.concatenate([conv_h1, conv_h2])
-                else:
-                    y_converted = self._convert_voice_segment(y_master, persona, formant_shift_st, chest_db, presence_db, air_db)
+            # Handle Long Verses (>13.5s) via mid-verse daṇḍa splitting (Flaw 7)
+            if split_needed and hemistich_split_sec:
+                h1, h2 = split_and_crossfade_hemistichs(y_master, hemistich_split_sec, sr=self.sr)
+                # Convert each hemistich independently
+                conv_h1 = self._convert_voice_segment(h1, persona, seed, formant_shift_st, chest_db, presence_db, air_db)
+                conv_h2 = self._convert_voice_segment(h2, persona, seed, formant_shift_st, chest_db, presence_db, air_db)
+                y_converted = np.concatenate([conv_h1, conv_h2])
+            else:
+                y_converted = self._convert_voice_segment(y_master, persona, seed, formant_shift_st, chest_db, presence_db, air_db)
 
-                # Flaw 6 Fix: Lead-Only Sibilant Restoration vs Support Voice Roll-off
-                if is_lead:
-                    y_converted = apply_sibilant_restoration(
-                        lead_audio=y_converted,
-                        master_take_44k=y_master,
-                        sr=self.sr,
-                        crossover_hz=5500.0,
-                        blend_ratio=0.30,
-                    )
-                else:
-                    y_converted = apply_support_voice_rolloff(
-                        audio=y_converted,
-                        sr=self.sr,
-                        cutoff_hz=7500.0,
-                    )
+            # Flaw 6 Fix: Lead-Only Sibilant Restoration vs Support Voice Roll-off
+            if is_lead:
+                y_converted = apply_sibilant_restoration(
+                    lead_audio=y_converted,
+                    master_take_44k=y_master,
+                    sr=self.sr,
+                    crossover_hz=5500.0,
+                    blend_ratio=0.30,
+                )
+            else:
+                y_converted = apply_support_voice_rolloff(
+                    audio=y_converted,
+                    sr=self.sr,
+                    cutoff_hz=7500.0,
+                )
 
-                # The lead keeps the master timing; the others follow it closely
-                if not is_lead:
-                    y_converted = warp_timing(y_converted, self.sr, seed=verse_idx * 101 + idx)
+            # The lead keeps the master timing; the others follow it closely
+            if not is_lead:
+                y_converted = warp_timing(y_converted, self.sr, seed=seed)
 
-                # Write lossless 24-bit FLAC stem (C-03)
-                stem_filename = f"v{verse_idx:03d}_{p_id}.flac"
-                stem_path = out_dir / stem_filename
-                sf.write(str(stem_path), y_converted.astype(np.float32), self.sr, format="FLAC", subtype="PCM_24")
-                stem_paths.append(str(stem_path))
+            # Write lossless 24-bit FLAC stem (C-03)
+            stem_filename = f"v{verse_idx:03d}_{p_id}.flac"
+            stem_path = out_dir / stem_filename
+            sf.write(str(stem_path), y_converted.astype(np.float32), self.sr, format="FLAC", subtype="PCM_24")
+            stem_paths.append(str(stem_path))
 
         return stem_paths
 
@@ -305,16 +290,26 @@ class VCWorker:
         self,
         audio_segment: np.ndarray,
         persona: Dict[str, Any],
+        seed: int,
         formant_shift_st: float,
         chest_db: float,
         presence_db: float,
         air_db: float,
     ) -> np.ndarray:
-        """Performs vocal-tract spectral transformation reflecting persona timbre.
+        """Chants the segment in the persona's voice, then applies its resonance shift and EQ.
 
         The pitch is never changed, so every voice stays in unison with the master take.
         """
-        y = audio_segment.copy()
+        if USE_TEST_TONES:
+            y = audio_segment.copy()
+        else:
+            voice = torch.load(persona["cached_tensors_path"], map_location="cpu", weights_only=True)
+            if not is_real_voice(voice):
+                raise VoiceConversionError(
+                    f"{persona['name']} has no recorded voice yet, so it cannot chant. "
+                    "Choose another voice for this project."
+                )
+            y = SeedVC.shared().convert(audio_segment, voice, seed=seed)
 
         # Apply persona formant shift
         y = shift_formants(y, self.sr, formant_shift_st)

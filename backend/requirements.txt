@@ -35,5 +35,11 @@ safetensors
 tomli
 torchdiffeq
 vocos==0.1.0
-wandb
+wandb==0.25.0
 x-transformers==2.19.7
+
+# Needed by vendor/seed-vc, which gives each pandit a different voice
+descript-audio-codec==1.0.0
+einops>=0.8.1
+munch==4.0.0
+pyyaml

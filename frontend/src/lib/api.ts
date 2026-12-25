@@ -139,8 +139,20 @@ export async function updateVerse(
   return res.json();
 }
 
-export async function renderProject(projectId: string): Promise<{ status: string }> {
-  const res = await fetch(`${API_BASE}/api/projects/${projectId}/render`, { method: "POST" });
+export type RenderSettings = Pick<
+  Project,
+  "render_mode" | "chant_speed" | "tanpura_gain_db" | "reverb_wet" | "inter_verse_pause_sec"
+>;
+
+export async function renderProject(
+  projectId: string,
+  settings: RenderSettings
+): Promise<{ status: string }> {
+  const res = await fetch(`${API_BASE}/api/projects/${projectId}/render`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(settings),
+  });
   if (!res.ok) throw new Error(await errorMessage(res));
   return res.json();
 }

@@ -29,6 +29,7 @@ from config import (
     PERSONAS_DIR,
     SAMPLE_RATE_SEEDVC,
     TONIC_CSHARP3_HZ,
+    USE_TEST_TONES,
 )
 
 # Optional pedalboard import
@@ -218,19 +219,9 @@ def pre_normalize_f0_to_csharp3(
 
     if abs(cents_off) > 15.0:
         semitones = cents_off / 100.0
-        shifted = False
-        try:
-            import pyrubberband as pyrb
-            y = pyrb.pitch_shift(y, sr, n_steps=semitones, rbargs=["-3", "-F"])
-            shifted = True
-        except Exception:
-            shifted = False
-
-        if not shifted:
-            try:
-                y = librosa.effects.pitch_shift(y, sr=sr, n_steps=semitones)
-            except Exception:
-                pass
+        # Shifting the pitch also moves the resonances, so put those back: they are the voice.
+        y = librosa.effects.pitch_shift(y, sr=sr, n_steps=semitones)
+        y = shift_formants(y, sr, -semitones)
 
         sf.write(str(p), y.astype(np.float32), sr, subtype="PCM_16")
         med_f0 = measure_median_f0(y, sr)
@@ -258,6 +249,15 @@ def extract_and_cache_seedvc_tensors(
     if y.ndim > 1:
         y = np.mean(y, axis=1)
 
+    if not USE_TEST_TONES:
+        from engine.seedvc import SeedVC
+
+        if sr != SAMPLE_RATE_SEEDVC:
+            y = librosa.resample(y, orig_sr=sr, target_sr=SAMPLE_RATE_SEEDVC)
+        torch.save(SeedVC.shared().encode_voice(y), str(out_path))
+        return out_path
+
+    # Stand-in data for the checks. It holds no voice.
     # Calculate actual F0 contour
     try:
         f0_raw, voiced, _ = librosa.pyin(

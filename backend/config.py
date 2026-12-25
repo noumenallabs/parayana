@@ -55,11 +55,15 @@ VAGDHENU_VOCAB = VAGDHENU_WEIGHTS_DIR / "vocab.txt"
 
 SEEDVC_DIT_WEIGHTS = SEEDVC_WEIGHTS_DIR / "DiT_seed_v2_uvit_whisper_base_f0_44k_bigvgan_pruned_ft_ema_v2.pth"
 SEEDVC_RMVPE_WEIGHTS = SEEDVC_WEIGHTS_DIR / "rmvpe.pt"
+SEEDVC_CONFIG = SEEDVC_WEIGHTS_DIR / "config_dit_mel_seed_uvit_whisper_base_f0_44k.yml"
 SEEDVC_CAMPPLUS_WEIGHTS = SEEDVC_WEIGHTS_DIR / "campplus_cn_common.bin"
 
 # Lets the checks run without the voice model: short tones stand in for chanting.
 # Never set this for real use, because the tones contain no words.
 USE_TEST_TONES = os.environ.get("STUDIO_TEST_TONES") == "1"
+
+# Seed-VC quality steps per voice. Fewer steps are faster, which helps without a GPU.
+SEEDVC_STEPS = int(os.environ.get("STUDIO_SEEDVC_STEPS", "40"))
 
 # ── Acoustic & Liturgical Invariants ────────────────────────────────────────
 TONIC_CSHARP3_HZ = 138.5913     # ādhāra-ṣaḍja (C#3)

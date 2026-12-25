@@ -93,7 +93,15 @@ export default function StudioHomePage() {
     if (!currentProject) return;
     setIsRendering(true);
     try {
-      await renderProject(currentProject.id);
+      const { render_mode, chant_speed, tanpura_gain_db, reverb_wet, inter_verse_pause_sec } =
+        currentProject;
+      await renderProject(currentProject.id, {
+        render_mode,
+        chant_speed,
+        tanpura_gain_db,
+        reverb_wet,
+        inter_verse_pause_sec,
+      });
     } catch (err: any) {
       alert(`Render failed: ${err.message}`);
       setIsRendering(false);

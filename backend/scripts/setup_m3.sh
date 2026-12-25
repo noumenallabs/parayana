@@ -23,20 +23,13 @@ echo "Installing dependencies..."
 pip install --upgrade pip setuptools wheel
 pip install -r requirements.txt
 
-# 3. Voice model code and checkpoints
+# 3. Chanting and voice conversion models
 python scripts/install_models.py
 
-# 4. Seed-VC code (not used by the studio yet)
-export GIT_TERMINAL_PROMPT=0
-if [ ! -d "vendor/seed-vc" ]; then
-    echo "Cloning Plachtaa/seed-vc..."
-    git clone --depth 1 https://github.com/Plachtaa/seed-vc.git vendor/seed-vc
-fi
+# 4. Create Storage Dirs
+mkdir -p storage/personas storage/acoustics storage/projects
 
-# 5. Create Storage Dirs
-mkdir -p storage/weights/seedvc storage/personas storage/acoustics storage/projects
-
-# 6. Synthesize Acoustic References
+# 5. Synthesize Acoustic References
 echo "Synthesizing acoustic references (C#3 Tanpura & Temple Mandapa IR)..."
 python scripts/generate_acoustics.py
 

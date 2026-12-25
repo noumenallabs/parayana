@@ -36,12 +36,12 @@ Audio quality cannot be tested by script. For a change to chanting, voices or mi
 
 ## With the models
 
-`python backend/scripts/install_models.py` downloads about 3.6 GB. A verse at 64 steps then takes several minutes without a GPU, so on such a computer run only `verify_us01_env.py` and `verify_us05_chant_worker.py`, without `STUDIO_TEST_TONES`.
+`python backend/scripts/install_models.py` downloads about 6 GB. Without a GPU, one verse takes several minutes to chant and about 2 more for each voice, so on such a computer run only `verify_us01_env.py`, `verify_us05_chant_worker.py` and `verify_us06_vc_worker.py`, without `STUDIO_TEST_TONES`. US-06 then also checks that the pandits sound like different people. `STUDIO_SEEDVC_STEPS=10` makes the voices faster and rougher.
 
 ## Baseline
 
-24 December 2026, on Linux without a GPU:
+25 December 2026, on Linux without a GPU:
 
 - With test tones, US-02 to US-08, the access check, the frontend type check and the build passed.
-- With the models, US-01 passed. US-05 failed only its last comparison: two takes matched at 0.69, below the 0.80 it asks for. Both takes passed quality control. The specification notes that separate takes drift apart, and the studio now uses one take per verse, so the owner needs to decide whether that comparison should stay.
-- Not run: anything on an Apple Silicon Mac or on Windows, and US-06 to US-08 with the models.
+- With the models, US-01 and US-06 passed. US-05 failed only its last comparison: two takes matched at 0.69, below the 0.80 it asks for. Both takes passed quality control. The specification notes that separate takes drift apart, and the studio now uses one take per verse, so the owner needs to decide whether that comparison should stay.
+- Not run: anything on an Apple Silicon Mac or on Windows, and US-07 and US-08 with the models.

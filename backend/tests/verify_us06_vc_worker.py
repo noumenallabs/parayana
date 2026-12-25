@@ -9,6 +9,7 @@ from pathlib import Path
 import librosa
 import numpy as np
 import soundfile as sf
+import torch
 from scipy.spatial.distance import cosine
 
 TEST_DIR = Path(__file__).resolve().parent
@@ -19,7 +20,7 @@ ENGINE_DIR = BACKEND_DIR / "engine"
 if str(ENGINE_DIR) not in sys.path:
     sys.path.insert(0, str(ENGINE_DIR))
 
-from config import DB_PATH, TONIC_CSHARP3_HZ
+from config import DB_PATH, USE_TEST_TONES
 from db import get_persona
 from engine.chant_worker import ChantWorker
 from engine.stotra_parser import parse_stotra_or_sahasranama
@@ -116,6 +117,25 @@ def verify_us06() -> None:
     mfcc_dist = float(cosine(d1, d2))
     print(f"Stems MFCC delta cosine distance: {mfcc_dist:.4f}")
     assert mfcc_dist > 0.05, f"MFCC distance {mfcc_dist:.4f} must exceed 0.05 for distinct timbres"
+
+    # 7. With Seed-VC, assert that each pandit sounds like a different person from the
+    # original chant and from the other pandit. Two halves of one voice score 0.79 or more.
+    if not USE_TEST_TONES:
+        from engine.seedvc import SeedVC
+
+        def speaker(path: str) -> torch.Tensor:
+            wave, _ = librosa.load(path, sr=16000)
+            return SeedVC.shared().embed(torch.from_numpy(wave)[None])
+
+        original, voice1, voice2 = (speaker(p) for p in (master_take, *studio_stems))
+        for label, a, b in (
+            ("Pandit 1 / original", voice1, original),
+            ("Pandit 2 / original", voice2, original),
+            ("Pandit 1 / Pandit 2", voice1, voice2),
+        ):
+            similarity = float(torch.cosine_similarity(a, b))
+            print(f"{label} speaker similarity: {similarity:.2f}")
+            assert similarity < 0.75, f"{label} sound like the same person ({similarity:.2f})"
 
     # Cleanup test stems
     import shutil

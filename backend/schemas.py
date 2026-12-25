@@ -139,6 +139,16 @@ class ProjectCreateRequest(BaseModel):
     retain_intermediate_stems: bool = False
 
 
+class RenderRequest(BaseModel):
+    """Studio settings changed since the project was created."""
+
+    render_mode: Optional[RenderMode] = None
+    chant_speed: Optional[float] = Field(None, ge=0.5, le=1.5)
+    tanpura_gain_db: Optional[float] = Field(None, ge=-40.0, le=0.0)
+    reverb_wet: Optional[float] = Field(None, ge=0.0, le=0.60)
+    inter_verse_pause_sec: Optional[float] = Field(None, ge=0.1, le=5.0)
+
+
 class ProjectDetailResponse(BaseModel):
     id: str
     title: str

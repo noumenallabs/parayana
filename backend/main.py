@@ -32,6 +32,7 @@ from config import (
     PERSONAS_DIR,
     PROJECTS_DIR,
     STORAGE_DIR,
+    USE_TEST_TONES,
 )
 from db import (
     create_persona,
@@ -49,6 +50,7 @@ from db import (
 )
 from engine.chant_worker import ChantModelError, ChantWorker, require_chant_model
 from engine.mixer import assemble_project_master, mix_single_verse
+from engine.seedvc import VoiceConversionError, require_seedvc
 from engine.stotra_parser import parse_stotra_or_sahasranama
 from engine.vc_worker import VCWorker
 from engine.video_exporter import export_karaoke_video
@@ -67,6 +69,8 @@ from schemas import (
     ProjectCreateRequest,
     ProjectDetailResponse,
     ProjectStatus,
+    RenderMode,
+    RenderRequest,
     RerollVerseRequest,
     VerseResponse,
     VerseUpdateRequest,
@@ -85,7 +89,8 @@ app = FastAPI(
 )
 
 @app.exception_handler(ChantModelError)
-async def chant_model_error(request: Request, exc: ChantModelError) -> JSONResponse:
+@app.exception_handler(VoiceConversionError)
+async def voice_error(request: Request, exc: RuntimeError) -> JSONResponse:
     return JSONResponse(status_code=503, content={"detail": str(exc)})
 
 
@@ -312,6 +317,13 @@ def _execute_project_render(project_id: str) -> None:
         broadcast_event(project_id, {"type": "project_render_finished", "project_id": project_id})
 
 
+def _require_voices(project: Dict[str, Any]) -> None:
+    """Raises an error the person can read if the project's voices are not installed."""
+    require_chant_model()
+    if project["render_mode"] == RenderMode.STUDIO_SEEDVC.value and not USE_TEST_TONES:
+        require_seedvc()
+
+
 def _run_project_render(project_id: str) -> None:
     """Renders a project in the background and tells the studio if it fails."""
     try:
@@ -326,12 +338,17 @@ def _run_project_render(project_id: str) -> None:
 
 
 @app.post("/api/projects/{project_id}/render")
-def api_render_project(project_id: str, background_tasks: BackgroundTasks) -> Any:
+def api_render_project(
+    project_id: str, background_tasks: BackgroundTasks, req: Optional[RenderRequest] = None
+) -> Any:
     proj = get_project(project_id, db_path=DB_PATH)
     if not proj:
         raise HTTPException(status_code=404, detail="Project not found")
 
-    require_chant_model()
+    changes = req.model_dump(exclude_none=True, mode="json") if req else {}
+    _require_voices({**proj, **changes})
+    if changes:
+        update_project(project_id, changes, db_path=DB_PATH)
     background_tasks.add_task(_run_project_render, project_id)
     return {"status": "started", "project_id": project_id}
 
@@ -348,13 +365,13 @@ def api_reroll_verse(project_id: str, verse_index: int, req: RerollVerseRequest)
     verse = get_verse(project_id, verse_index, db_path=DB_PATH)
     if not verse:
         raise HTTPException(status_code=404, detail="Verse not found")
-    require_chant_model()
+    proj = get_project(project_id, db_path=DB_PATH)
+    _require_voices(proj)
 
     new_seed = verse["base_seed"] + (req.seed_offset or 101)
     update_verse(project_id, verse_index, {"base_seed": new_seed}, db_path=DB_PATH)
     verse["base_seed"] = new_seed
 
-    proj = get_project(project_id, db_path=DB_PATH)
     active_persona_ids = json.loads(proj.get("active_persona_ids_json") or "[]")
     personas = [get_persona(pid, db_path=DB_PATH) for pid in active_persona_ids]
     personas = [p for p in personas if p is not None] or list_personas(db_path=DB_PATH)
@@ -510,6 +527,12 @@ def api_list_personas() -> Any:
 
 @app.post("/api/personas/forge", response_model=PersonaResponse)
 def api_forge_persona(req: PersonaCreateRequest) -> Any:
+    if not USE_TEST_TONES:
+        raise HTTPException(
+            status_code=501,
+            detail="Making a new voice from a description is not connected yet. "
+            "The five pandits are ready to use.",
+        )
     p_id = f"pandit_{uuid.uuid4().hex[:6]}"
     raw_wav = PERSONAS_DIR / f"{p_id}_raw.wav"
     ref_wav = PERSONAS_DIR / f"{p_id}_ref.wav"
